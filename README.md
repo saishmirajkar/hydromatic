@@ -39,8 +39,14 @@ drawing PDF --> Claude reads it --> part + machining features --> you review / e
    includes them.
    **Setting rate** (from the Bosch costing sheet): `(setting time × setting rate) / Qty`,
    added to Net. Defaults are 180 min at ₹3.66/min (₹13.18 per piece at 50 pcs,
-   ₹131.76 at 5 pcs). The rate is in the machine profile; the setting time can be changed
-   per part, and 0 leaves the charge out.
+   ₹131.76 at 5 pcs); the setting time can be changed per part, and 0 leaves it out.
+   **Every rate is editable** (`hydroquote/rates.py`, `data/rates.json`, the *Cost rates*
+   tab in both apps): machining ₹/min, setting ₹/min and default time, cutting ₹ per mm of
+   hex, plating factor and rate, hex and round area factors, facing allowance, default
+   margin, and a materials table (density + default RM rate per RM code). Defaults are the
+   Straight sheet; with the Bosch values every complete standard row of the Bosch sheet is
+   reproduced (`tests/test_bosch_sheet.py`, runs when the sheet is in `samples/`). Each
+   quotation line keeps the rates it was priced with.
 5. **Excel export** (`hydroquote/excel_io.py`): a `Straight` sheet with the original
    columns plus a `Setting Rate` column (M, after the RM cost, as in the Bosch sheet;
    the later columns move one to the right), all with live formulas (estimated cycle
@@ -125,6 +131,7 @@ web/                        browser version (published as a claude.ai Artifact)
 cli.py                      command-line entry points
 hydroquote/                 models, extraction, cycle_time, calibration, costing, excel_io
 data/machine_profile.json   Smarturn limits, shop timings, cutting data
+data/rates.json             cost-sheet rates and materials
 data/calibration.json       current fit
 data/reference_parts/       parts with known cycle times (calibration set)
 samples/                    original cost sheet, drawings, machine quotation (local only, not in git)

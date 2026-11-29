@@ -15,6 +15,7 @@ from hydroquote import (CostInputs, PartSpec, ReferencePart, calibrate, compute_
                         estimate_with_calibration, load_calibration, load_machine,
                         load_reference_parts)
 from hydroquote.calibration import save_calibration
+from hydroquote.rates import load_rates
 
 
 def _load_part(path: Path) -> PartSpec:
@@ -44,9 +45,11 @@ def cmd_estimate(args: argparse.Namespace) -> None:
         print(f"  {row['end']}  {row['operation']:34s} {row['tool']:14s} {row['seconds']:6.1f}s  {row['detail']}")
     print(f"physics {est.physics_min:.2f} min -> cycle time {est.cycle_time_min:.2f} min "
           f"(rounded {est.cycle_time_rounded_min})")
-    cost_in = CostInputs(quantity=args.qty, setting_time_min=args.setting)
-    cost = compute_cost(part, cost_in, est.cycle_time_rounded_min, machine.machining_rate_rs_per_min,
-                        setting_rate=machine.setting_rate_rs_per_min)
+    rates = load_rates()
+    cost_in = CostInputs(quantity=args.qty, setting_time_min=args.setting,
+                         raw_material_rate=rates.material(part.material).rm_rate,
+                         margin=rates.default_margin)
+    cost = compute_cost(part, cost_in, est.cycle_time_rounded_min, rates)
     print(f"Qty {args.qty:g}: setting Rs {cost.setting:.2f}/pc  Net Rs {cost.net:.2f}  "
           f"S.P. Rs {cost.selling_price:.2f}  (bought-out items not included)")
     for w in part.warnings + est.warnings:

@@ -1,6 +1,6 @@
-"""The 'Straight' cost sheet, reproduced formula for formula.
+"""The cost sheet, formula for formula, with every constant taken from CostRates.
 
-Column letters refer to the original workbook (sheet 'Straight'):
+With the default rates this is the 'Straight' sheet (column letters below):
 
     H  Hex          = Y / 10                        (bar size in cm)
     I  Tl           = (L + 6) / 10                  (billet length in cm, 6 mm facing allowance)
@@ -12,7 +12,7 @@ Column letters refer to the original workbook (sheet 'Straight'):
     Y  Net          = L + M + O + P + Q + R + U + V + W + X
     AA S.P.         = Net * Mgn
 
-Setting rate (added from the Bosch costing sheet, where it is column L):
+Setting rate (from the Bosch costing sheet, where it is column L):
 
     Setting      = (setting time min * setting rate Rs/min) / Quantity
                    e.g. (180 * 3.66) / 50, included in Net.
@@ -27,19 +27,10 @@ match the workbook; see ``include_nut_ferrule`` to change it.
 
 from __future__ import annotations
 
-import math
-
 from pydantic import BaseModel
 
 from .models import CostInputs, PartSpec
-
-STEEL_DENSITY = 7.85          # g/cm3
-HEX_AREA_FACTOR = 0.8666      # area = 0.8666 * AF^2 (as used in the sheet)
-FACING_ALLOWANCE_MM = 6.0
-CUTTING_RS_PER_MM = 0.06
-PLATING_FACTOR = 0.6 * 24
-DEFAULT_MACHINING_RATE = 3.75  # Rs per minute
-DEFAULT_SETTING_RATE = 3.66    # Rs per minute of setting (Bosch sheet)
+from .rates import CostRates
 
 
 class CostBreakdown(BaseModel):
@@ -62,22 +53,21 @@ def compute_cost(
     part: PartSpec,
     cost: CostInputs,
     cycle_time_min: float,
-    machining_rate: float = DEFAULT_MACHINING_RATE,
+    rates: CostRates | None = None,
     include_nut_ferrule: bool = False,
-    setting_rate: float = DEFAULT_SETTING_RATE,
 ) -> CostBreakdown:
+    r = rates or CostRates()
     y, length = part.bar_size, part.overall_length
     hex_cm = y / 10
-    tl_cm = (length + FACING_ALLOWANCE_MM) / 10
-    if part.shape == "S":
-        weight = HEX_AREA_FACTOR * STEEL_DENSITY * hex_cm * hex_cm * tl_cm / 1000
-    else:  # round bar (not in the original sheet): pi/4 * d^2
-        weight = math.pi / 4 * STEEL_DENSITY * hex_cm * hex_cm * tl_cm / 1000
+    tl_cm = (length + r.facing_allowance_mm) / 10
+    area = r.hex_area_factor if part.shape == "S" else r.round_area_factor
+    weight = area * r.material(part.material).density * hex_cm * hex_cm * tl_cm / 1000
     rm_cost = weight * cost.raw_material_rate
-    setting = cost.setting_time_min * setting_rate / cost.quantity if cost.quantity > 0 else 0.0
-    cutting = y * CUTTING_RS_PER_MM
-    machining = cycle_time_min * machining_rate
-    plating = weight * PLATING_FACTOR
+    setting = (cost.setting_time_min * r.setting_rate_rs_per_min / cost.quantity
+               if cost.quantity > 0 else 0.0)
+    cutting = y * r.cutting_rs_per_mm
+    machining = cycle_time_min * r.machining_rate_rs_per_min
+    plating = weight * r.plating_factor * r.plating_rate
     bought_out = cost.caps + cost.crimp_n + cost.cn + cost.was + cost.o_ring + cost.sr_ring
     if include_nut_ferrule:
         bought_out += cost.nut_red_n + cost.ferrule_wn

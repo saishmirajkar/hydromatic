@@ -19,6 +19,7 @@ from hydroquote.calibration import (MIN_POINTS_FOR_TWO_PARAMS, REFERENCE_DIR, sa
                                     save_reference_part)
 from hydroquote.excel_io import build_straight_workbook
 from hydroquote.machine import MachineProfile, save_machine
+from hydroquote.rates import CostRates, Material, load_rates, save_rates
 
 SAMPLES_DIR = Path(__file__).parent / "samples" / "drawings"
 FEATURE_COLUMNS = ["end", "type", "dia", "length", "pitch", "qty", "note"]
@@ -65,13 +66,14 @@ def _features_from_df(df: pd.DataFrame) -> tuple[list[Feature], list[str]]:
 
 machine = load_machine()
 cal = load_calibration()
+rates = load_rates()
 
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
     st.header("Hydromatik estimator")
     st.caption(machine.name)
-    st.metric("Machining rate", f"Rs {machine.machining_rate_rs_per_min:g} / min")
-    st.metric("Setting rate", f"Rs {machine.setting_rate_rs_per_min:g} / min")
+    st.metric("Machining rate", f"Rs {rates.machining_rate_rs_per_min:g} / min")
+    st.metric("Setting rate", f"Rs {rates.setting_rate_rs_per_min:g} / min")
     st.markdown(
         f"**Calibration** ({cal.mode}, {cal.n_parts} parts)  \n"
         f"cycle time = {cal.cut_factor:g} x machine time + {cal.overhead_min:g} min  \n"
@@ -83,7 +85,8 @@ with st.sidebar:
         "Include NUT|RED N and FERULE/WN in Net", value=False,
         help="The original Straight sheet leaves columns S and T out of Net. Tick to include them.")
 
-tab_quote, tab_cal, tab_machine = st.tabs(["Quote", "Calibration", "Machine & cutting data"])
+tab_quote, tab_cal, tab_rates, tab_machine = st.tabs(
+    ["Quote", "Calibration", "Cost rates", "Machine & cutting data"])
 
 # ---------------------------------------------------------------- quote tab
 with tab_quote:
@@ -170,8 +173,14 @@ with tab_quote:
         st.subheader("3. Cost (Straight sheet)")
         ci = st.columns(6)
         qty = ci[0].number_input("Quantity", value=5.0, min_value=0.0, key=f"qty{k}")
-        rm_rate = ci[1].number_input("RM rate Rs/kg", value=85.0, min_value=0.0, key=f"rmr{k}")
-        margin = ci[2].number_input("Mgn", value=1.3, min_value=0.0, step=0.05, key=f"mgn{k}")
+        mat = rates.material(part.material)
+        if not rates.knows_material(part.material):
+            st.caption(f"Material '{part.material}' is not in the rates table; using CS density "
+                       f"{mat.density:g}. Add it on the Cost rates tab.")
+        rm_rate = ci[1].number_input("RM rate Rs/kg", value=float(mat.rm_rate), min_value=0.0,
+                                     key=f"rmr{k}-{part.material}")
+        margin = ci[2].number_input("Mgn", value=float(rates.default_margin), min_value=0.0,
+                                    step=0.05, key=f"mgn{k}")
         caps = ci[3].number_input("Caps", value=0.0, min_value=0.0, key=f"caps{k}")
         o_ring = ci[4].number_input("O Ring", value=0.0, min_value=0.0, key=f"oring{k}")
         crimp = ci[5].number_input("Crimp N", value=0.0, min_value=0.0, key=f"crimp{k}")
@@ -182,15 +191,14 @@ with tab_quote:
         was = ci2[3].number_input("Was", value=0.0, min_value=0.0, key=f"was{k}")
         sr = ci2[4].number_input("SR Ring", value=0.0, min_value=0.0, key=f"sr{k}")
         setting_time = ci2[5].number_input(
-            "Setting time (min)", value=float(machine.default_setting_time_min), min_value=0.0,
+            "Setting time (min)", value=float(rates.default_setting_time_min), min_value=0.0,
             step=10.0, key=f"set{k}",
-            help=f"Machine setting for the batch, charged at Rs {machine.setting_rate_rs_per_min:g}/min "
+            help=f"Machine setting for the batch, charged at Rs {rates.setting_rate_rs_per_min:g}/min "
                  "and spread over the quantity. 0 leaves it out.")
         cost_in = CostInputs(quantity=qty, raw_material_rate=rm_rate, caps=caps, crimp_n=crimp,
                              nut_red_n=nut, ferrule_wn=ferrule, cn=cn, was=was, o_ring=o_ring,
                              sr_ring=sr, margin=margin, setting_time_min=setting_time)
-        cost = compute_cost(part, cost_in, override, machine.machining_rate_rs_per_min, include_nf,
-                            machine.setting_rate_rs_per_min)
+        cost = compute_cost(part, cost_in, override, rates, include_nf)
         cm = st.columns(8)
         cm[0].metric("RM weight", f"{cost.rm_weight_kg * 1000:.0f} g")
         cm[1].metric("RM cost", f"Rs {cost.rm_cost:.2f}")
@@ -205,7 +213,8 @@ with tab_quote:
         if b[0].button("Add to quote", type="primary", disabled=not part.description):
             manual = abs(override - est.cycle_time_rounded_min) > 1e-9
             ss.quote.append((QuoteLine(part=part, cost=cost_in, cycle_time_min=override,
-                                       cycle_time_source="manual" if manual else "estimated"),
+                                       cycle_time_source="manual" if manual else "estimated",
+                                       rates=rates.model_copy(deep=True)),
                              None if manual else est))
             st.success(f"Added {part.description}")
         with b[2].popover("Save as reference part (known cycle time)"):
@@ -222,9 +231,8 @@ with tab_quote:
     else:
         rows = []
         for i, (line, _) in enumerate(ss.quote, start=1):
-            cb = compute_cost(line.part, line.cost, line.cycle_time_min,
-                              machine.machining_rate_rs_per_min, include_nf,
-                              machine.setting_rate_rs_per_min)
+            cb = compute_cost(line.part, line.cost, line.cycle_time_min, line.rates or rates,
+                              include_nf)
             rows.append({"#": i, "Description": line.part.description, "Qty": line.cost.quantity,
                          "Y": line.part.bar_size, "L": line.part.overall_length,
                          "Cycle time": line.cycle_time_min, "TL source": line.cycle_time_source,
@@ -235,9 +243,7 @@ with tab_quote:
         st.dataframe(df, use_container_width=True, hide_index=True)
         st.metric("Quotation total", f"Rs {df['Value'].sum():,.2f}")
         q = st.columns([1, 1, 3])
-        xlsx = build_straight_workbook([l for l, _ in ss.quote], [e for _, e in ss.quote],
-                                       machine.machining_rate_rs_per_min,
-                                       machine.setting_rate_rs_per_min)
+        xlsx = build_straight_workbook([l for l, _ in ss.quote], [e for _, e in ss.quote], rates)
         q[0].download_button("Download Excel", xlsx, "quotation_straight.xlsx",
                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if q[1].button("Clear quote"):
@@ -288,6 +294,52 @@ with tab_cal:
     if cal.residuals:
         st.dataframe(pd.DataFrame([r.model_dump() for r in cal.residuals]),
                      use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------- rates tab
+RATE_FIELDS = [
+    ("machining_rate_rs_per_min", "Machining rate (Rs/min)", "Machining = cycle time x rate"),
+    ("setting_rate_rs_per_min", "Setting rate (Rs/min)", "Setting = setting time x rate / qty"),
+    ("default_setting_time_min", "Default setting time (min)", "Per part, editable on the quote"),
+    ("cutting_rs_per_mm", "Cutting (Rs per mm of hex)", "Cutting = Y x rate"),
+    ("plating_factor", "Plating factor", "Plating = weight x factor x rate"),
+    ("plating_rate", "Plating rate", "Plating = weight x factor x rate"),
+    ("hex_area_factor", "Hex area factor", "Weight = factor x density x (Y/10)^2 x Tl / 1000"),
+    ("round_area_factor", "Round area factor", "Same, for round bar (pi/4 = 0.7854)"),
+    ("facing_allowance_mm", "Facing allowance (mm)", "Tl = (L + allowance) / 10"),
+    ("default_margin", "Default margin", "S.P. = Net x margin"),
+]
+with tab_rates:
+    st.subheader("Cost rates")
+    st.write("Every constant in the cost formulas. Defaults reproduce the Straight sheet; the "
+             "Bosch sheet, for example, uses hex factor 0.866, cutting 0.07, machining 3.66, "
+             "plating rate 25 and margin 1.35. New quote lines use these rates; lines already in "
+             "the quotation keep the rates they were priced with.")
+    with st.form("rates"):
+        cols = st.columns(3)
+        new_vals = {}
+        for i, (key, label, help_text) in enumerate(RATE_FIELDS):
+            new_vals[key] = cols[i % 3].number_input(label, value=float(getattr(rates, key)),
+                                                     min_value=0.0, format="%.4g", help=help_text)
+        st.markdown("**Materials** (density g/cm³ and default RM rate Rs/kg)")
+        mats = st.data_editor(
+            pd.DataFrame([{"material": k, "density": v.density, "rm_rate": v.rm_rate}
+                          for k, v in rates.materials.items()]),
+            num_rows="dynamic", hide_index=True, use_container_width=True)
+        if st.form_submit_button("Save rates", type="primary"):
+            materials = {str(r["material"]).strip().upper(): Material(density=float(r["density"]),
+                                                                      rm_rate=float(r["rm_rate"]))
+                         for _, r in mats.iterrows()
+                         if str(r.get("material") or "").strip() and pd.notna(r["density"])
+                         and pd.notna(r["rm_rate"])}
+            if "CS" not in materials:
+                st.error("Keep a CS row: it is the fallback for unknown materials.")
+            else:
+                save_rates(CostRates(**new_vals, materials=materials))
+                st.success("Rates saved.")
+                st.rerun()
+    if st.button("Reset to Straight sheet defaults"):
+        save_rates(CostRates())
+        st.rerun()
 
 # ---------------------------------------------------------------- machine tab
 with tab_machine:

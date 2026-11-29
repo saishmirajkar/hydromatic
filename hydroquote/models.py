@@ -93,3 +93,9 @@ class QuoteLine(BaseModel):
     cost: CostInputs = Field(default_factory=CostInputs)
     cycle_time_min: float
     cycle_time_source: str = "estimated"   # "estimated" or "manual"
+    rates: Optional["CostRates"] = None    # rates the line was priced with (None = current)
+
+
+from .rates import CostRates  # noqa: E402  (resolves the QuoteLine forward reference)
+
+QuoteLine.model_rebuild()

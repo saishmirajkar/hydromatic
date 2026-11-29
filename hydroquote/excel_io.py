@@ -10,6 +10,7 @@ from openpyxl.utils import get_column_letter
 
 from .cycle_time import CycleTimeEstimate
 from .models import QuoteLine
+from .rates import CostRates
 
 HEADERS = [
     None, "Description", "Quantity", "RM", "Shape", "Y", "L", "Hex", "Tl",
@@ -22,18 +23,20 @@ HEADERS = [
 ESTIMATE_FILL = PatternFill("solid", fgColor="FFF2CC")
 
 
-def _row_formulas(r: int, machining_rate: float, setting_time_min: float, setting_rate: float,
+def _row_formulas(r: int, rates: CostRates, setting_time_min: float, material: str,
                   round_bar: bool) -> dict[str, str]:
-    area = "PI()/4" if round_bar else "0.8666"
+    # Every rate is written into the formula, as in the client's own sheets.
+    area = rates.round_area_factor if round_bar else rates.hex_area_factor
+    density = rates.material(material).density
     return {
         "H": f"=+F{r}/10",
-        "I": f"=(+G{r}+6)/10",
-        "J": f"={area}*7.85*H{r}*H{r}*I{r}/1000",
+        "I": f"=(+G{r}+{rates.facing_allowance_mm:g})/10",
+        "J": f"={area:g}*{density:g}*H{r}*H{r}*I{r}/1000",
         "L": f"=+J{r}*K{r}",
-        "M": f"=IF(C{r}>0,({setting_time_min:g}*{setting_rate:g})/C{r},0)",
-        "N": f"=+F{r}*0.06",
-        "P": f"=+O{r}*{machining_rate:g}",
-        "Q": f"=(J{r}*0.6)*24",
+        "M": f"=IF(C{r}>0,({setting_time_min:g}*{rates.setting_rate_rs_per_min:g})/C{r},0)",
+        "N": f"=+F{r}*{rates.cutting_rs_per_mm:g}",
+        "P": f"=+O{r}*{rates.machining_rate_rs_per_min:g}",
+        "Q": f"=(J{r}*{rates.plating_factor:g})*{rates.plating_rate:g}",
         "Z": f"=+L{r}+M{r}+N{r}+P{r}+Q{r}+R{r}+S{r}+V{r}+W{r}+X{r}+Y{r}",
         "AB": f"=+Z{r}*AA{r}",
     }
@@ -42,10 +45,13 @@ def _row_formulas(r: int, machining_rate: float, setting_time_min: float, settin
 def build_straight_workbook(
     lines: list[QuoteLine],
     estimates: list[CycleTimeEstimate | None] | None = None,
-    machining_rate: float = 3.75,
-    setting_rate: float = 3.66,
+    rates: CostRates | None = None,
 ) -> bytes:
-    """Return an .xlsx (bytes) with a 'Straight' sheet and a 'TL breakdown' sheet."""
+    """Return an .xlsx (bytes) with a 'Straight' sheet and a 'TL breakdown' sheet.
+
+    Each line is written with the rates it was priced with (``line.rates``), else ``rates``.
+    """
+    default_rates = rates or CostRates()
     wb = Workbook()
     ws = wb.active
     ws.title = "Straight"
@@ -64,8 +70,8 @@ def build_straight_workbook(
             "O": round(line.cycle_time_min, 2), "R": k.caps, "S": k.crimp_n, "T": k.nut_red_n,
             "U": k.ferrule_wn, "V": k.cn, "W": k.was, "X": k.o_ring, "Y": k.sr_ring, "AA": k.margin,
         }
-        values.update(_row_formulas(r, machining_rate, k.setting_time_min, setting_rate,
-                                    p.shape == "R"))
+        values.update(_row_formulas(r, line.rates or default_rates, k.setting_time_min,
+                                    p.material, p.shape == "R"))
         for col, v in values.items():
             ws[f"{col}{r}"] = v
         if line.cycle_time_source == "estimated":

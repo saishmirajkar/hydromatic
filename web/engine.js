@@ -24,9 +24,6 @@
     spindle_power_kw: 5.5,
     turret_stations: 8,
     chuck_mm: 165,
-    machining_rate_rs_per_min: 3.75,
-    setting_rate_rs_per_min: 3.66,
-    default_setting_time_min: 180.0,
     setups_per_part: 2,
     load_unload_s_per_setup: 15.0,
     spindle_start_stop_s_per_setup: 3.0,
@@ -303,27 +300,66 @@
     };
   }
 
+  // Every constant in the cost formulas (hydroquote/rates.py). Defaults = the Straight sheet.
+  const DEFAULT_RATES = {
+    machining_rate_rs_per_min: 3.75,
+    setting_rate_rs_per_min: 3.66,
+    default_setting_time_min: 180.0,
+    cutting_rs_per_mm: 0.06,
+    plating_factor: 0.6,
+    plating_rate: 24.0,
+    hex_area_factor: 0.8666,
+    round_area_factor: 0.7854,
+    facing_allowance_mm: 6.0,
+    default_margin: 1.3,
+    materials: { CS: { density: 7.85, rm_rate: 85.0 } },
+  };
+
   const DEFAULT_COST = {
     quantity: 5, raw_material_rate: 85, setting_time_min: 180, caps: 0, crimp_n: 0, nut_red_n: 0, ferrule_wn: 0,
     cn: 0, was: 0, o_ring: 0, sr_ring: 0, margin: 1.3,
   };
 
+  /** Fill gaps in a stored or partial rate set from the defaults. */
+  function normalizeRates(raw) {
+    const r = { ...DEFAULT_RATES, ...(raw || {}) };
+    for (const k of Object.keys(DEFAULT_RATES)) if (k !== "materials") r[k] = num(r[k], DEFAULT_RATES[k]);
+    const mats = {};
+    for (const [code, m] of Object.entries((raw && raw.materials) || DEFAULT_RATES.materials)) {
+      const key = String(code).trim().toUpperCase();
+      if (key && m && num(m.density, 0) > 0) mats[key] = { density: num(m.density), rm_rate: num(m.rm_rate, 0) };
+    }
+    if (!mats.CS) mats.CS = { ...DEFAULT_RATES.materials.CS };
+    r.materials = mats;
+    return r;
+  }
+
+  /** Material by code (case-insensitive), falling back to CS. */
+  function material(rates, code) {
+    const m = rates.materials || {};
+    return m[String(code || "").trim().toUpperCase()] || m.CS || DEFAULT_RATES.materials.CS;
+  }
+  function knowsMaterial(rates, code) {
+    return Object.prototype.hasOwnProperty.call(rates.materials || {}, String(code || "").trim().toUpperCase());
+  }
+
   /**
-   * The 'Straight' sheet, formula for formula (S and T stay out of Net unless asked),
-   * plus the Bosch sheet's setting charge: (setting min x setting rate) / quantity.
+   * The cost sheet, formula for formula, every constant from `rates`
+   * (S and T stay out of Net unless asked). Setting = (setting min x setting rate) / quantity.
    */
-  function computeCost(part, cost, cycleTimeMin, machiningRate, includeNutFerrule, settingRate) {
+  function computeCost(part, cost, cycleTimeMin, rates, includeNutFerrule) {
+    const r = rates || DEFAULT_RATES;
     const c = { ...DEFAULT_COST, ...cost };
     const y = part.bar_size;
     const hex = y / 10;
-    const tl = (part.overall_length + 6) / 10;
-    const area = part.shape === "S" ? 0.8666 : Math.PI / 4;
-    const weight = area * 7.85 * hex * hex * tl / 1000;
+    const tl = (part.overall_length + r.facing_allowance_mm) / 10;
+    const area = part.shape === "S" ? r.hex_area_factor : r.round_area_factor;
+    const weight = area * material(r, part.material).density * hex * hex * tl / 1000;
     const rmCost = weight * c.raw_material_rate;
-    const setting = c.quantity > 0 ? c.setting_time_min * (settingRate == null ? 3.66 : settingRate) / c.quantity : 0;
-    const cutting = y * 0.06;
-    const machining = cycleTimeMin * (machiningRate == null ? 3.75 : machiningRate);
-    const plating = weight * 0.6 * 24;
+    const setting = c.quantity > 0 ? c.setting_time_min * r.setting_rate_rs_per_min / c.quantity : 0;
+    const cutting = y * r.cutting_rs_per_mm;
+    const machining = cycleTimeMin * r.machining_rate_rs_per_min;
+    const plating = weight * r.plating_factor * r.plating_rate;
     let boughtOut = c.caps + c.crimp_n + c.cn + c.was + c.o_ring + c.sr_ring;
     if (includeNutFerrule) boughtOut += c.nut_red_n + c.ferrule_wn;
     const net = rmCost + setting + cutting + machining + plating + boughtOut;
@@ -340,11 +376,11 @@
 
   /**
    * Build the quotation workbook with SheetJS (XLSX global). lines:
-   * [{part, cost, cycle_time_min, cycle_time_source, estimate}]
+   * [{part, cost, cycle_time_min, cycle_time_source, estimate, rates}]. Each line is written
+   * with the rates it was priced with (line.rates), else `rates`.
    */
-  function buildWorkbook(XLSX, lines, machiningRate, settingRate) {
-    const rate = machiningRate == null ? 3.75 : machiningRate;
-    const sRate = settingRate == null ? 3.66 : settingRate;
+  function buildWorkbook(XLSX, lines, rates) {
+    const fallback = rates || DEFAULT_RATES;
     const ws = {};
     const put = (ref, cell) => { ws[ref] = cell; };
     HEADERS.forEach((h, i) => { if (h) put(XLSX.utils.encode_cell({ r: 0, c: i }), { t: "s", v: h }); });
@@ -352,7 +388,9 @@
       const r = i + 2;
       const p = line.part;
       const c = { ...DEFAULT_COST, ...line.cost };
-      const area = p.shape === "R" ? "PI()/4" : "0.8666";
+      const lr = line.rates ? normalizeRates(line.rates) : fallback;
+      const area = p.shape === "R" ? lr.round_area_factor : lr.hex_area_factor;
+      const density = material(lr, p.material).density;
       const vals = {
         A: i + 1, B: p.description, C: c.quantity, D: p.material, E: p.shape, F: p.bar_size,
         G: p.overall_length, K: c.raw_material_rate, O: Math.round(line.cycle_time_min * 100) / 100,
@@ -363,12 +401,13 @@
         put(`${col}${r}`, typeof v === "number" ? { t: "n", v } : { t: "s", v: String(v) });
       }
       const f = {
-        H: `+F${r}/10`, I: `(+G${r}+6)/10`, J: `${area}*7.85*H${r}*H${r}*I${r}/1000`, L: `+J${r}*K${r}`,
-        M: `IF(C${r}>0,(${c.setting_time_min}*${sRate})/C${r},0)`,
-        N: `+F${r}*0.06`, P: `+O${r}*${rate}`, Q: `(J${r}*0.6)*24`,
+        H: `+F${r}/10`, I: `(+G${r}+${lr.facing_allowance_mm})/10`, J: `${area}*${density}*H${r}*H${r}*I${r}/1000`,
+        L: `+J${r}*K${r}`, M: `IF(C${r}>0,(${c.setting_time_min}*${lr.setting_rate_rs_per_min})/C${r},0)`,
+        N: `+F${r}*${lr.cutting_rs_per_mm}`, P: `+O${r}*${lr.machining_rate_rs_per_min}`,
+        Q: `(J${r}*${lr.plating_factor})*${lr.plating_rate}`,
         Z: `+L${r}+M${r}+N${r}+P${r}+Q${r}+R${r}+S${r}+V${r}+W${r}+X${r}+Y${r}`, AB: `+Z${r}*AA${r}`,
       };
-      const cost = computeCost(p, c, line.cycle_time_min, rate, false, sRate);
+      const cost = computeCost(p, c, line.cycle_time_min, lr, false);
       const cached = { H: cost.hex_cm, I: cost.tl_cm, J: cost.rm_weight_kg, L: cost.rm_cost, M: cost.setting,
         N: cost.cutting, P: cost.machining, Q: cost.plating, Z: cost.net, AB: cost.selling_price };
       for (const [col, formula] of Object.entries(f)) put(`${col}${r}`, { t: "n", f: formula, v: cached[col] });
@@ -433,7 +472,8 @@ Example feature: {"end": "B", "type": "thread_ext", "dia": 18, "length": 8, "pit
   }
 
   return {
-    FEATURE_TYPES, DEFAULT_MACHINE, DEFAULT_CALIBRATION, DEFAULT_COST, MIN_POINTS_FOR_TWO_PARAMS,
-    normalizePart, estimateCycleTime, calibrate, computeCost, buildWorkbook, extractionPrompt,
+    FEATURE_TYPES, DEFAULT_MACHINE, DEFAULT_CALIBRATION, DEFAULT_COST, DEFAULT_RATES, MIN_POINTS_FOR_TWO_PARAMS,
+    normalizePart, normalizeRates, material, knowsMaterial, estimateCycleTime, calibrate, computeCost,
+    buildWorkbook, extractionPrompt,
   };
 });

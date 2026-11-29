@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from hydroquote import CostInputs, PartSpec, compute_cost
+from hydroquote import CostInputs, CostRates, Material, PartSpec, compute_cost
 
 SHEET = Path(__file__).resolve().parent.parent / "samples" / "cost_sheet.xlsx"
 
@@ -54,7 +54,7 @@ def test_setting_rate_matches_bosch_sheet(qty, expected):
     part = PartSpec(description="x", bar_size=22, overall_length=31.5)
     without = compute_cost(part, CostInputs(quantity=qty, setting_time_min=0), 4.5)
     with_setting = compute_cost(part, CostInputs(quantity=qty, setting_time_min=180), 4.5,
-                                setting_rate=3.66)
+                                CostRates(setting_rate_rs_per_min=3.66))
     assert with_setting.setting == pytest.approx(expected)
     assert with_setting.net == pytest.approx(without.net + expected)
     assert with_setting.selling_price == pytest.approx((without.net + expected) * 1.3)
@@ -63,3 +63,29 @@ def test_setting_rate_matches_bosch_sheet(qty, expected):
 def test_setting_with_zero_quantity_is_zero():
     part = PartSpec(description="x", bar_size=22, overall_length=31.5)
     assert compute_cost(part, CostInputs(quantity=0), 4.5).setting == 0
+
+
+def test_every_rate_is_used():
+    """Changing each rate moves exactly the cost item that uses it."""
+    part = PartSpec(description="x", material="BR", shape="R", bar_size=20, overall_length=26)
+    ci = CostInputs(quantity=50, raw_material_rate=95, caps=7, margin=1.35)
+    rates = CostRates(machining_rate_rs_per_min=3.66, cutting_rs_per_mm=0.07, plating_rate=25,
+                      round_area_factor=0.7854, facing_allowance_mm=6,
+                      materials={"CS": Material(density=7.85, rm_rate=85),
+                                 "BR": Material(density=8.45, rm_rate=900)})
+    c = compute_cost(part, ci, 8, rates)
+    weight = 0.7854 * 8.45 * 2.0 * 2.0 * 3.2 / 1000
+    assert c.rm_weight_kg == pytest.approx(weight)
+    assert c.rm_cost == pytest.approx(weight * 95)
+    assert c.setting == pytest.approx(180 * 3.66 / 50)
+    assert c.cutting == pytest.approx(20 * 0.07)
+    assert c.machining == pytest.approx(8 * 3.66)
+    assert c.plating == pytest.approx(weight * 0.6 * 25)
+    assert c.selling_price == pytest.approx(
+        (weight * 95 + 180 * 3.66 / 50 + 1.4 + 8 * 3.66 + weight * 15 + 7) * 1.35)
+
+
+def test_unknown_material_falls_back_to_cs_density():
+    part = PartSpec(description="x", material="XYZ", bar_size=19, overall_length=30)
+    assert compute_cost(part, CostInputs(), 4).rm_weight_kg == pytest.approx(
+        compute_cost(part.model_copy(update={"material": "CS"}), CostInputs(), 4).rm_weight_kg)

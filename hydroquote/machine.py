@@ -18,9 +18,6 @@ class MachineProfile(BaseModel):
     spindle_power_kw: float
     turret_stations: int
     chuck_mm: float
-    machining_rate_rs_per_min: float
-    setting_rate_rs_per_min: float = 3.66
-    default_setting_time_min: float = 180.0
     setups_per_part: int
     load_unload_s_per_setup: float
     spindle_start_stop_s_per_setup: float

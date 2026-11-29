@@ -184,6 +184,7 @@ details[open] summary { margin-bottom: 8px; }
   <nav class="tabs" role="tablist">
     <button role="tab" id="tab-quote" aria-selected="true" data-tab="quote">Quote</button>
     <button role="tab" id="tab-refs" aria-selected="false" data-tab="refs">Reference parts</button>
+    <button role="tab" id="tab-rates" aria-selected="false" data-tab="rates">Cost rates</button>
     <button role="tab" id="tab-machine" aria-selected="false" data-tab="machine">Machine &amp; cutting data</button>
   </nav>
 
@@ -337,6 +338,26 @@ details[open] summary { margin-bottom: 8px; }
     </div>
   </section>
 
+  <!-- ============================== RATES ============================== -->
+  <section id="view-rates" hidden>
+    <div class="panel">
+      <header><h2>Cost rates</h2><span class="small muted">Shared with everyone who uses this page.</span></header>
+      <p style="max-width:72ch;margin:0 0 14px">Every number in the cost formulas. The defaults reproduce the Straight sheet; the Bosch sheet, for example, uses hex factor 0.866, cutting 0.07, machining 3.66, plating rate 25 and margin 1.35. New quotation lines use these rates; lines already in the quotation keep the rates they were priced with.</p>
+      <div class="fields" id="r-fields"></div>
+      <h3 style="margin:18px 0 10px">Materials</h3>
+      <p class="small muted" style="margin:0 0 8px">The part's RM code picks the density for the weight and the default RM rate. Unknown codes use CS.</p>
+      <div class="tablewrap" style="max-width:560px">
+        <table class="edit"><thead><tr><th>RM code</th><th class="num">Density g/cm³</th><th class="num">RM rate ₹/kg</th><th></th></tr></thead><tbody id="r-mats"></tbody></table>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="r-addmat">+ Add material</button></div>
+      <div class="row" style="margin-top:16px">
+        <button class="btn primary" id="r-save">Save rates</button>
+        <button class="btn" id="r-reset">Reset to Straight sheet rates</button>
+        <span class="small muted" id="r-msg"></span>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================== MACHINE ============================== -->
   <section id="view-machine" hidden>
     <div class="panel">
@@ -383,9 +404,19 @@ const COST_FIELDS = [
   ["nut_red_n", "NUT|RED N", 0.5], ["ferrule_wn", "FERULE/WN", 0.5], ["cn", "CN", 0.5],
   ["was", "Was", 0.5], ["sr_ring", "SR Ring", 0.5],
 ];
+const RATE_FIELDS = [
+  ["machining_rate_rs_per_min", "Machining ₹/min", "Machining = cycle time × rate"],
+  ["setting_rate_rs_per_min", "Setting ₹/min", "Setting = setting time × rate ÷ qty"],
+  ["default_setting_time_min", "Default setting time (min)", "Per part, editable on the quote"],
+  ["cutting_rs_per_mm", "Cutting ₹ per mm of hex", "Cutting = Y × rate"],
+  ["plating_factor", "Plating factor", "Plating = weight × factor × rate"],
+  ["plating_rate", "Plating rate", "Plating = weight × factor × rate"],
+  ["hex_area_factor", "Hex area factor", "Weight = factor × density × (Y/10)² × Tl ÷ 1000"],
+  ["round_area_factor", "Round area factor", "Same for round bar (π/4 = 0.7854)"],
+  ["facing_allowance_mm", "Facing allowance (mm)", "Tl = (L + allowance) ÷ 10"],
+  ["default_margin", "Default margin", "S.P. = Net × margin"],
+];
 const MACHINE_FIELDS = [
-  ["machining_rate_rs_per_min", "Machining rate ₹/min", 0.05],
-  ["setting_rate_rs_per_min", "Setting rate ₹/min", 0.01], ["default_setting_time_min", "Default setting time min", 10],
   ["max_rpm", "Max spindle rpm", 100],
   ["turret_stations", "Turret stations", 1], ["setups_per_part", "Setups per part", 1],
   ["load_unload_s_per_setup", "Load / unload s per setup", 1], ["spindle_start_stop_s_per_setup", "Spindle start/stop s", 0.5],
@@ -405,6 +436,7 @@ const state = {
   draft: null,
   draftSource: "",
   cost: { ...HQ.DEFAULT_COST },
+  rates: HQ.normalizeRates(HQ.DEFAULT_RATES),
   ctOverride: null,
   includeNF: false,
   quote: [],
@@ -412,12 +444,13 @@ const state = {
   canWrite: null,
 };
 let db = null, uid = null, sample = null, downloads = null, sampleImages = null;
-let settingEdited = false;
+// Cost inputs the user typed for this part; the others follow the rates and material.
+const edited = new Set();
 
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("nav.tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  for (const v of ["quote", "refs", "machine"]) $("view-" + v).hidden = v !== b.dataset.tab;
+  for (const v of ["quote", "refs", "rates", "machine"]) $("view-" + v).hidden = v !== b.dataset.tab;
   try { localStorage.setItem("hq.tab", b.dataset.tab); } catch (e) {}
 }));
 try { const t = localStorage.getItem("hq.tab"); if (t) document.querySelector(`nav.tabs button[data-tab="${t}"]`)?.click(); } catch (e) {}
@@ -433,15 +466,29 @@ function renderFacts() {
   const c = state.cal;
   $("facts").replaceChildren(
     el("span", {}, "Machine ", el("b", { text: "LMW Smarturn" })),
-    el("span", {}, "Machining ", el("b", { text: `₹${state.machine.machining_rate_rs_per_min}/min` })),
-    el("span", {}, "Setting ", el("b", { text: `₹${state.machine.setting_rate_rs_per_min}/min` })),
+    el("span", {}, "Machining ", el("b", { text: `₹${state.rates.machining_rate_rs_per_min}/min` })),
+    el("span", {}, "Setting ", el("b", { text: `₹${state.rates.setting_rate_rs_per_min}/min` })),
     el("span", {}, "Calibration ", el("b", { text: `×${c.cut_factor}${c.overhead_min ? ` + ${c.overhead_min} min` : ""}` })),
     el("span", {}, "Reference parts ", el("b", { text: String(state.refs.length) })),
   );
 }
 
+// ---------------------------------------------------------------- rate defaults on the cost form
+function applyRateDefaults() {
+  const r = state.rates;
+  const mat = HQ.material(r, state.draft ? state.draft.material : "CS");
+  const defaults = { raw_material_rate: mat.rm_rate, margin: r.default_margin, setting_time_min: r.default_setting_time_min };
+  for (const [k, v] of Object.entries(defaults)) {
+    if (edited.has(k)) continue;
+    state.cost[k] = v;
+    const input = $("c-" + k);
+    if (input && document.activeElement !== input) input.value = v;
+  }
+}
+
 // ---------------------------------------------------------------- part editor
 function setDraft(part, source) {
+  edited.delete("raw_material_rate");
   state.draft = HQ.normalizePart(part);
   state.draftSource = source;
   state.ctOverride = null;
@@ -455,6 +502,7 @@ function setDraft(part, source) {
   const w = state.draft.warnings;
   $("part-warnings").hidden = !w.length;
   $("part-warnings").replaceChildren(el("strong", { text: "Check these on the drawing:" }), el("ul", { class: "warnings" }, ...w.map((t) => el("li", { text: t }))));
+  applyRateDefaults();
   renderFeatures();
   renderEstimate();
 }
@@ -463,7 +511,8 @@ function setDraft(part, source) {
   const d = state.draft;
   d.description = $("p-desc").value.trim();
   d.drawing_no = $("p-dwg").value.trim();
-  d.material = $("p-rm").value.trim() || "CS";
+  const mat = $("p-rm").value.trim() || "CS";
+  if (mat !== d.material) { d.material = mat; edited.delete("raw_material_rate"); applyRateDefaults(); }
   d.shape = $("p-shape").value;
   d.bar_size = parseFloat($("p-y").value) || 0;
   d.overall_length = parseFloat($("p-l").value) || 0;
@@ -514,7 +563,7 @@ COST_FIELDS.forEach(([key, label, step]) => {
   $("cost-fields").append(el("label", { class: "f", for: "c-" + key }, label,
     el("input", { id: "c-" + key, type: "number", step, min: 0, value: state.cost[key], oninput: (e) => {
       state.cost[key] = Math.max(0, parseFloat(e.target.value) || 0);
-      if (key === "setting_time_min") settingEdited = true;
+      edited.add(key);
       renderCost();
     } })));
 });
@@ -559,13 +608,17 @@ function renderCost() {
   const d = state.draft;
   $("add-line").disabled = !(d && d.description && state.est);
   if (!d || !state.est) { $("cost-out").replaceChildren(el("dt", { text: "Load a part to cost it." }), el("dd")); return; }
-  const sRate = state.machine.setting_rate_rs_per_min;
-  const c = HQ.computeCost(d, state.cost, quotedCt(), state.machine.machining_rate_rs_per_min, state.includeNF, sRate);
+  const r = state.rates;
+  const c = HQ.computeCost(d, state.cost, quotedCt(), r, state.includeNF);
+  const mat = HQ.material(r, d.material);
+  const matNote = HQ.knowsMaterial(r, d.material) ? `${d.material.toUpperCase()} ${mat.density}` : `"${d.material}" not in rates, CS ${mat.density}`;
   const rows = [
-    ["RM weight", (c.rm_weight_kg * 1000).toFixed(1) + " g"], ["RM cost", rs(c.rm_cost)],
-    [`Setting (${state.cost.setting_time_min} min × ₹${sRate} ÷ ${state.cost.quantity} pcs)`, rs(c.setting)],
-    ["Cutting", rs(c.cutting)],
-    ["Machining", rs(c.machining)], ["Plating", rs(c.plating)], ["Bought-out items", rs(c.bought_out)],
+    [`RM weight (${d.shape === "S" ? r.hex_area_factor : r.round_area_factor} × ${matNote})`, (c.rm_weight_kg * 1000).toFixed(1) + " g"],
+    [`RM cost (× ₹${state.cost.raw_material_rate}/kg)`, rs(c.rm_cost)],
+    [`Setting (${state.cost.setting_time_min} min × ₹${r.setting_rate_rs_per_min} ÷ ${state.cost.quantity} pcs)`, rs(c.setting)],
+    [`Cutting (${d.bar_size} × ${r.cutting_rs_per_mm})`, rs(c.cutting)],
+    [`Machining (${f2(quotedCt())} min × ₹${r.machining_rate_rs_per_min})`, rs(c.machining)],
+    [`Plating (× ${r.plating_factor} × ${r.plating_rate})`, rs(c.plating)], ["Bought-out items", rs(c.bought_out)],
   ];
   $("cost-out").replaceChildren(
     ...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
@@ -580,7 +633,7 @@ $("add-line").addEventListener("click", () => {
   const e = state.est;
   const manual = state.ctOverride != null;
   state.quote.push({ part: clone(state.draft), cost: { ...state.cost }, cycle_time_min: quotedCt(),
-    cycle_time_source: manual ? "manual" : "estimated", estimate: manual ? null : clone(e) });
+    cycle_time_source: manual ? "manual" : "estimated", estimate: manual ? null : clone(e), rates: clone(state.rates) });
   renderQuote(); saveQuote();
 });
 $("clear-quote").addEventListener("click", () => {
@@ -593,8 +646,7 @@ function renderQuote() {
   body.replaceChildren();
   let total = 0;
   state.quote.forEach((l, i) => {
-    const c = HQ.computeCost(l.part, l.cost, l.cycle_time_min, state.machine.machining_rate_rs_per_min, state.includeNF,
-      state.machine.setting_rate_rs_per_min);
+    const c = HQ.computeCost(l.part, l.cost, l.cycle_time_min, l.rates ? HQ.normalizeRates(l.rates) : state.rates, state.includeNF);
     total += c.total_value;
     body.append(el("tr", {},
       el("td", { class: "num", text: String(i + 1) }), el("td", { text: l.part.description }),
@@ -623,8 +675,7 @@ function saveQuote() {
 $("xlsx").addEventListener("click", async () => {
   $("xlsx-msg").textContent = "";
   try {
-    const bytes = HQ.buildWorkbook(XLSX, state.quote, state.machine.machining_rate_rs_per_min,
-      state.machine.setting_rate_rs_per_min);
+    const bytes = HQ.buildWorkbook(XLSX, state.quote, state.rates);
     const stamp = new Date().toISOString().slice(0, 10);
     await downloads.save({ filename: `Hydromatik quotation ${stamp}.xlsx`, data: new Uint8Array(bytes) });
     $("xlsx-msg").textContent = "Saved. The Straight sheet keeps the original formulas; the TL breakdown sheet lists every operation.";
@@ -764,6 +815,70 @@ $("m-reset").addEventListener("click", async () => {
   try { await db.doc("settings/machine").delete(); $("m-msg").textContent = "Reset to the built-in Smarturn defaults."; } catch (e) { $("m-msg").textContent = "Could not reset right now."; }
 });
 
+// ---------------------------------------------------------------- cost rates
+let legacyRates = null;     // machining/setting rates saved on the machine profile before rates had their own tab
+let ratesDocExists = false;
+let matsDraft = [];
+function setRates(raw) {
+  let base = raw;
+  if (!base && legacyRates) {
+    base = { ...HQ.DEFAULT_RATES };
+    for (const [k, v] of Object.entries(legacyRates)) if (v !== undefined && v !== null && Number.isFinite(Number(v))) base[k] = Number(v);
+  }
+  state.rates = HQ.normalizeRates(base || HQ.DEFAULT_RATES);
+  renderRates(); applyRateDefaults(); renderFacts(); renderCost(); renderQuote();
+}
+function renderRates() {
+  const r = state.rates;
+  $("r-fields").replaceChildren(...RATE_FIELDS.map(([key, label, help]) =>
+    el("label", { class: "f", for: "r-" + key }, label,
+      el("input", { id: "r-" + key, type: "number", step: "any", min: 0, value: r[key], "data-key": key, "data-label": label }),
+      el("span", { class: "small muted", text: help }))));
+  matsDraft = Object.entries(r.materials).map(([code, m]) => ({ code, density: m.density, rm_rate: m.rm_rate }));
+  renderMats();
+  const ro = state.canWrite === false || !db;
+  $("r-save").disabled = ro; $("r-reset").disabled = ro; $("r-addmat").disabled = ro;
+  if (ro) $("r-msg").textContent = !db ? "Sign in to Claude to change the shared rates." : "You can view this page but not change its shared data.";
+}
+function renderMats() {
+  $("r-mats").replaceChildren(...matsDraft.map((m, i) => el("tr", {},
+    el("td", {}, el("input", { value: m.code, "aria-label": "RM code", style: "width:110px", oninput: (e) => { m.code = e.target.value; } })),
+    el("td", { class: "num" }, el("input", { type: "number", step: "any", min: 0, value: m.density, "aria-label": "Density", oninput: (e) => { m.density = parseFloat(e.target.value); } })),
+    el("td", { class: "num" }, el("input", { type: "number", step: "any", min: 0, value: m.rm_rate, "aria-label": "RM rate", oninput: (e) => { m.rm_rate = parseFloat(e.target.value); } })),
+    el("td", {}, m.code.trim().toUpperCase() === "CS" ? el("span", { class: "small muted", text: "fallback" })
+      : el("button", { class: "icon", title: "Remove material", "aria-label": "Remove material", text: "×", onclick: () => { matsDraft.splice(i, 1); renderMats(); } })),
+  )));
+}
+$("r-addmat").addEventListener("click", () => { matsDraft.push({ code: "", density: 7.85, rm_rate: 0 }); renderMats(); });
+$("r-save").addEventListener("click", async () => {
+  const msg = $("r-msg");
+  const out = { ...state.rates, materials: {} };
+  for (const input of document.querySelectorAll("#r-fields input")) {
+    const v = parseFloat(input.value);
+    if (!(v >= 0)) { msg.textContent = `Enter a number for ${input.dataset.label}.`; input.focus(); return; }
+    out[input.dataset.key] = v;
+  }
+  for (const m of matsDraft) {
+    const code = m.code.trim().toUpperCase();
+    if (!code) continue;
+    if (!(m.density > 0) || !(m.rm_rate >= 0)) { msg.textContent = `Check the density and RM rate for ${code}.`; return; }
+    out.materials[code] = { density: m.density, rm_rate: m.rm_rate };
+  }
+  if (!out.materials.CS) { msg.textContent = "Keep a CS row: it is used for unknown materials."; return; }
+  try {
+    await db.doc("settings/rates").set({ rates: out, updated: new Date().toISOString() });
+    msg.textContent = "Saved for everyone. New quotation lines use these rates.";
+  } catch (e) {
+    msg.textContent = e && e.code === "invalid_argument" ? "You can view this page but not change its shared data." : "Could not save right now. Try again.";
+  }
+});
+$("r-reset").addEventListener("click", async () => {
+  const b = $("r-reset");
+  if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Click again to reset"; setTimeout(() => { delete b.dataset.armed; b.textContent = "Reset to Straight sheet rates"; }, 3000); return; }
+  try { await db.doc("settings/rates").set({ rates: clone(HQ.DEFAULT_RATES), updated: new Date().toISOString() }); $("r-msg").textContent = "Reset to the Straight sheet rates."; }
+  catch (e) { $("r-msg").textContent = "Could not reset right now."; }
+});
+
 // ---------------------------------------------------------------- drawing reading
 let readCtl = null;
 const fileInput = $("file");
@@ -887,7 +1002,7 @@ $("read").addEventListener("click", async () => {
 $("stop").addEventListener("click", () => readCtl && readCtl.abort());
 
 // ---------------------------------------------------------------- startup
-renderFacts(); renderRefPicker(); renderRefs(); renderMachine(); renderFeatures(); renderEstimate();
+renderFacts(); renderRefPicker(); renderRefs(); renderMachine(); renderRates(); renderFeatures(); renderEstimate();
 try { const q = JSON.parse(localStorage.getItem("hq.quote") || "[]"); if (Array.isArray(q)) state.quote = q; } catch (e) {}
 renderQuote();
 $("reader-note").textContent = "Connecting to Claude…";
@@ -918,20 +1033,23 @@ $("reader-note").textContent = "Connecting to Claude…";
     state.refsLoaded = true;
     $("refs-note").textContent = "Reference parts and machine changes are stored for signed-in viewers only.";
     $("quote-note").textContent = "Kept in this browser only.";
-    renderRefPicker(); renderRefs(); renderMachine();
+    renderRefPicker(); renderRefs(); renderMachine(); renderRates();
     return;
   }
-  renderMachine();
+  renderMachine(); renderRates();
 
   db.doc("settings/machine").onSnapshot((snap) => {
     const p = snap.exists ? snap.data().profile : null;
     // Saved profiles from before a field existed fall back to the built-in value for it.
     state.machine = p && p.cutting_data && p.cutting_data.CS ? { ...clone(HQ.DEFAULT_MACHINE), ...clone(p) } : clone(HQ.DEFAULT_MACHINE);
-    if (!settingEdited) {
-      state.cost.setting_time_min = state.machine.default_setting_time_min;
-      $("c-setting_time_min").value = state.cost.setting_time_min;
-    }
+    legacyRates = p ? { machining_rate_rs_per_min: p.machining_rate_rs_per_min, setting_rate_rs_per_min: p.setting_rate_rs_per_min,
+      default_setting_time_min: p.default_setting_time_min } : null;
+    if (!ratesDocExists) setRates(null);
     renderMachine(); recalibrate(); renderCost(); renderQuote();
+  }, () => {});
+  db.doc("settings/rates").onSnapshot((snap) => {
+    ratesDocExists = snap.exists && !!snap.data().rates;
+    setRates(ratesDocExists ? snap.data().rates : null);
   }, () => {});
   db.doc("settings/calibration").onSnapshot((snap) => {
     const v = snap.exists ? Number(snap.data().rounding_step_min) : 0.25;
