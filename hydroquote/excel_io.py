@@ -13,25 +13,29 @@ from .models import QuoteLine
 
 HEADERS = [
     None, "Description", "Quantity", "RM", "Shape", "Y", "L", "Hex", "Tl",
-    "Raw Material Weight-Str", "Raw Material Rate", "Raw Mmaterial Rate", "Cutting Price",
-    "Cycle Time", "Machining Rate", "Plating", "Caps", "Crimp N", "NUT|RED N", "FERULE/WN",
-    "CN", "Was", "O Ring", "SR Ring", "Net", "Mgn", "S.P.",
+    "Raw Material Weight-Str", "Raw Material Rate", "Raw Mmaterial Rate", "Setting Rate",
+    "Cutting Price", "Cycle Time", "Machining Rate", "Plating", "Caps", "Crimp N", "NUT|RED N",
+    "FERULE/WN", "CN", "Was", "O Ring", "SR Ring", "Net", "Mgn", "S.P.",
 ]
+# Column M "Setting Rate" is the Bosch sheet's (setting min x Rs/min) / Qty, inserted
+# after the raw-material cost; the original Straight columns from M onwards move one right.
 ESTIMATE_FILL = PatternFill("solid", fgColor="FFF2CC")
 
 
-def _row_formulas(r: int, machining_rate: float, round_bar: bool) -> dict[str, str]:
+def _row_formulas(r: int, machining_rate: float, setting_time_min: float, setting_rate: float,
+                  round_bar: bool) -> dict[str, str]:
     area = "PI()/4" if round_bar else "0.8666"
     return {
         "H": f"=+F{r}/10",
         "I": f"=(+G{r}+6)/10",
         "J": f"={area}*7.85*H{r}*H{r}*I{r}/1000",
         "L": f"=+J{r}*K{r}",
-        "M": f"=+F{r}*0.06",
-        "O": f"=+N{r}*{machining_rate:g}",
-        "P": f"=(J{r}*0.6)*24",
-        "Y": f"=+L{r}+M{r}+O{r}+P{r}+Q{r}+R{r}+U{r}+V{r}+W{r}+X{r}",
-        "AA": f"=+Y{r}*Z{r}",
+        "M": f"=IF(C{r}>0,({setting_time_min:g}*{setting_rate:g})/C{r},0)",
+        "N": f"=+F{r}*0.06",
+        "P": f"=+O{r}*{machining_rate:g}",
+        "Q": f"=(J{r}*0.6)*24",
+        "Z": f"=+L{r}+M{r}+N{r}+P{r}+Q{r}+R{r}+S{r}+V{r}+W{r}+X{r}+Y{r}",
+        "AB": f"=+Z{r}*AA{r}",
     }
 
 
@@ -39,6 +43,7 @@ def build_straight_workbook(
     lines: list[QuoteLine],
     estimates: list[CycleTimeEstimate | None] | None = None,
     machining_rate: float = 3.75,
+    setting_rate: float = 3.66,
 ) -> bytes:
     """Return an .xlsx (bytes) with a 'Straight' sheet and a 'TL breakdown' sheet."""
     wb = Workbook()
@@ -56,14 +61,15 @@ def build_straight_workbook(
         values = {
             "A": i, "B": p.description, "C": k.quantity, "D": p.material, "E": p.shape,
             "F": p.bar_size, "G": p.overall_length, "K": k.raw_material_rate,
-            "N": round(line.cycle_time_min, 2), "Q": k.caps, "R": k.crimp_n, "S": k.nut_red_n,
-            "T": k.ferrule_wn, "U": k.cn, "V": k.was, "W": k.o_ring, "X": k.sr_ring, "Z": k.margin,
+            "O": round(line.cycle_time_min, 2), "R": k.caps, "S": k.crimp_n, "T": k.nut_red_n,
+            "U": k.ferrule_wn, "V": k.cn, "W": k.was, "X": k.o_ring, "Y": k.sr_ring, "AA": k.margin,
         }
-        values.update(_row_formulas(r, machining_rate, p.shape == "R"))
+        values.update(_row_formulas(r, machining_rate, k.setting_time_min, setting_rate,
+                                    p.shape == "R"))
         for col, v in values.items():
             ws[f"{col}{r}"] = v
         if line.cycle_time_source == "estimated":
-            ws[f"N{r}"].fill = ESTIMATE_FILL
+            ws[f"O{r}"].fill = ESTIMATE_FILL
 
     for c in range(1, len(HEADERS) + 1):
         ws.column_dimensions[get_column_letter(c)].width = 28 if c == 2 else 11

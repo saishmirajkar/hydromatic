@@ -76,6 +76,7 @@ class CostInputs(BaseModel):
 
     quantity: float = 5
     raw_material_rate: float = 85.0     # K  Rs/kg
+    setting_time_min: float = 180.0     # machine setting per batch, spread over quantity
     caps: float = 0.0                   # Q
     crimp_n: float = 0.0                # R
     nut_red_n: float = 0.0              # S  (not part of Net in the original sheet)

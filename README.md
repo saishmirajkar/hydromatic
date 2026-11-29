@@ -37,9 +37,14 @@ drawing PDF --> Claude reads it --> part + machining features --> you review / e
    (tested against all 8 rows of the original workbook). Columns S (NUT|RED N) and
    T (FERULE/WN) are left out of Net, as in the original sheet. A checkbox in the app
    includes them.
+   **Setting rate** (from the Bosch costing sheet): `(setting time × setting rate) / Qty`,
+   added to Net. Defaults are 180 min at ₹3.66/min (₹13.18 per piece at 50 pcs,
+   ₹131.76 at 5 pcs). The rate is in the machine profile; the setting time can be changed
+   per part, and 0 leaves the charge out.
 5. **Excel export** (`hydroquote/excel_io.py`): a `Straight` sheet with the original
-   columns and live formulas (estimated cycle times are highlighted), plus a
-   `TL breakdown` sheet with every operation.
+   columns plus a `Setting Rate` column (M, after the RM cost, as in the Bosch sheet;
+   the later columns move one to the right), all with live formulas (estimated cycle
+   times are highlighted), plus a `TL breakdown` sheet with every operation.
 
 ## Web version (no install)
 

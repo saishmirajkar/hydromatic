@@ -44,8 +44,11 @@ def cmd_estimate(args: argparse.Namespace) -> None:
         print(f"  {row['end']}  {row['operation']:34s} {row['tool']:14s} {row['seconds']:6.1f}s  {row['detail']}")
     print(f"physics {est.physics_min:.2f} min -> cycle time {est.cycle_time_min:.2f} min "
           f"(rounded {est.cycle_time_rounded_min})")
-    cost = compute_cost(part, CostInputs(), est.cycle_time_rounded_min, machine.machining_rate_rs_per_min)
-    print(f"Net Rs {cost.net:.2f}  S.P. Rs {cost.selling_price:.2f}  (bought-out items not included)")
+    cost_in = CostInputs(quantity=args.qty, setting_time_min=args.setting)
+    cost = compute_cost(part, cost_in, est.cycle_time_rounded_min, machine.machining_rate_rs_per_min,
+                        setting_rate=machine.setting_rate_rs_per_min)
+    print(f"Qty {args.qty:g}: setting Rs {cost.setting:.2f}/pc  Net Rs {cost.net:.2f}  "
+          f"S.P. Rs {cost.selling_price:.2f}  (bought-out items not included)")
     for w in part.warnings + est.warnings:
         print("WARNING:", w)
 
@@ -65,6 +68,8 @@ def main() -> None:
     c.set_defaults(func=cmd_calibrate)
     e = sub.add_parser("estimate")
     e.add_argument("part")
+    e.add_argument("--qty", type=float, default=5, help="order quantity (spreads the setting cost)")
+    e.add_argument("--setting", type=float, default=180, help="setting time in minutes (0 = none)")
     e.set_defaults(func=cmd_estimate)
     x = sub.add_parser("extract")
     x.add_argument("drawing")

@@ -25,10 +25,12 @@ def test_export_has_straight_formulas_and_breakdown():
              for r, e in zip(refs, ests)]
     wb = load_workbook(BytesIO(build_straight_workbook(lines, ests)))
     ws = wb["Straight"]
-    assert ws["B1"].value == "Description" and ws["N1"].value == "Cycle Time"
+    assert ws["B1"].value == "Description" and ws["O1"].value == "Cycle Time"
+    assert ws["M1"].value == "Setting Rate"
     assert ws["J2"].value == "=0.8666*7.85*H2*H2*I2/1000"
-    assert ws["Y3"].value == "=+L3+M3+O3+P3+Q3+R3+U3+V3+W3+X3"
-    assert ws["N2"].value == lines[0].cycle_time_min
+    assert ws["M2"].value == "=IF(C2>0,(180*3.66)/C2,0)"
+    assert ws["Z3"].value == "=+L3+M3+N3+P3+Q3+R3+S3+V3+W3+X3+Y3"
+    assert ws["O2"].value == lines[0].cycle_time_min
     assert "TL breakdown" in wb.sheetnames
     rows = read_straight_rows(build_straight_workbook(lines, ests))
     assert [r["description"] for r in rows] == [r.part.description for r in refs]

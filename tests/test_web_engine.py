@@ -19,11 +19,11 @@ const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const parts = input.refs.map(r => ({...r, part: HQ.normalizePart(r.part)}));
 const est = parts.map(r => HQ.estimateCycleTime(r.part, input.machine));
 const cal = HQ.calibrate(parts, input.machine, 0.25);
-const cost = parts.map(r => HQ.computeCost(r.part, {caps: 4, o_ring: 7, nut_red_n: 20}, 4.5, 3.75, false));
+const cost = parts.map((r, i) => HQ.computeCost(r.part, {caps: 4, o_ring: 7, nut_red_n: 20, quantity: [5, 50, 0, 500, 7][i]}, 4.5, 3.75, false, 3.66));
 process.stdout.write(JSON.stringify({
   physics: est.map(e => e.physics_min),
   ops: est.map(e => [...e.operations, ...e.noncut].map(o => [o.operation, o.cut_s])),
-  cal, cost: cost.map(c => [c.rm_weight_kg, c.net, c.selling_price]),
+  cal, cost: cost.map(c => [c.rm_weight_kg, c.setting, c.net, c.selling_price]),
   defaultMachine: HQ.DEFAULT_MACHINE,
 }));
 """
@@ -61,8 +61,10 @@ def test_calibration_matches(js):
 
 def test_cost_matches(js):
     for i, ref in enumerate(load_reference_parts()):
-        c = compute_cost(ref.part, CostInputs(caps=4, o_ring=7, nut_red_n=20), 4.5)
-        assert js["cost"][i] == pytest.approx([c.rm_weight_kg, c.net, c.selling_price], rel=1e-12)
+        qty = [5, 50, 0, 500, 7][i]
+        c = compute_cost(ref.part, CostInputs(caps=4, o_ring=7, nut_red_n=20, quantity=qty), 4.5)
+        assert js["cost"][i] == pytest.approx([c.rm_weight_kg, c.setting, c.net, c.selling_price],
+                                              rel=1e-12)
 
 
 def test_default_machine_matches_profile(js):

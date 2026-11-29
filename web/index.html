@@ -290,7 +290,7 @@ details[open] summary { margin-bottom: 8px; }
       <header><h2>5 · Quotation</h2><span class="small muted" id="quote-note">Kept for you only, across visits.</span></header>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>#</th><th>Description</th><th class="num">Qty</th><th class="num">Y</th><th class="num">L</th><th class="num">Cycle time</th><th>TL</th><th class="num">Net ₹</th><th class="num">S.P. ₹</th><th class="num">Value ₹</th><th></th></tr></thead>
+          <thead><tr><th>#</th><th>Description</th><th class="num">Qty</th><th class="num">Y</th><th class="num">L</th><th class="num">Cycle time</th><th>TL</th><th class="num">Setting ₹/pc</th><th class="num">Net ₹</th><th class="num">S.P. ₹</th><th class="num">Value ₹</th><th></th></tr></thead>
           <tbody id="quote-body"></tbody>
         </table>
       </div>
@@ -377,13 +377,16 @@ const rs = (x) => "₹" + (Number.isFinite(x) ? x.toLocaleString("en-IN", { mini
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 const COST_FIELDS = [
-  ["quantity", "Quantity", 1], ["raw_material_rate", "RM rate ₹/kg", 1], ["margin", "Mgn", 0.05],
+  ["quantity", "Quantity", 1], ["setting_time_min", "Setting time (min)", 10],
+  ["raw_material_rate", "RM rate ₹/kg", 1], ["margin", "Mgn", 0.05],
   ["caps", "Caps", 0.5], ["o_ring", "O Ring", 0.5], ["crimp_n", "Crimp N", 0.5],
   ["nut_red_n", "NUT|RED N", 0.5], ["ferrule_wn", "FERULE/WN", 0.5], ["cn", "CN", 0.5],
   ["was", "Was", 0.5], ["sr_ring", "SR Ring", 0.5],
 ];
 const MACHINE_FIELDS = [
-  ["machining_rate_rs_per_min", "Machining rate ₹/min", 0.05], ["max_rpm", "Max spindle rpm", 100],
+  ["machining_rate_rs_per_min", "Machining rate ₹/min", 0.05],
+  ["setting_rate_rs_per_min", "Setting rate ₹/min", 0.01], ["default_setting_time_min", "Default setting time min", 10],
+  ["max_rpm", "Max spindle rpm", 100],
   ["turret_stations", "Turret stations", 1], ["setups_per_part", "Setups per part", 1],
   ["load_unload_s_per_setup", "Load / unload s per setup", 1], ["spindle_start_stop_s_per_setup", "Spindle start/stop s", 0.5],
   ["tool_index_s", "Turret index s", 0.1], ["approach_retract_s_per_tool", "Approach / retract s per tool", 0.1],
@@ -409,6 +412,7 @@ const state = {
   canWrite: null,
 };
 let db = null, uid = null, sample = null, downloads = null, sampleImages = null;
+let settingEdited = false;
 
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => {
@@ -429,7 +433,8 @@ function renderFacts() {
   const c = state.cal;
   $("facts").replaceChildren(
     el("span", {}, "Machine ", el("b", { text: "LMW Smarturn" })),
-    el("span", {}, "Rate ", el("b", { text: `₹${state.machine.machining_rate_rs_per_min}/min` })),
+    el("span", {}, "Machining ", el("b", { text: `₹${state.machine.machining_rate_rs_per_min}/min` })),
+    el("span", {}, "Setting ", el("b", { text: `₹${state.machine.setting_rate_rs_per_min}/min` })),
     el("span", {}, "Calibration ", el("b", { text: `×${c.cut_factor}${c.overhead_min ? ` + ${c.overhead_min} min` : ""}` })),
     el("span", {}, "Reference parts ", el("b", { text: String(state.refs.length) })),
   );
@@ -507,7 +512,11 @@ $("blank").addEventListener("click", () => {
 // ---------------------------------------------------------------- estimate + cost
 COST_FIELDS.forEach(([key, label, step]) => {
   $("cost-fields").append(el("label", { class: "f", for: "c-" + key }, label,
-    el("input", { id: "c-" + key, type: "number", step, min: 0, value: state.cost[key], oninput: (e) => { state.cost[key] = Math.max(0, parseFloat(e.target.value) || 0); renderCost(); } })));
+    el("input", { id: "c-" + key, type: "number", step, min: 0, value: state.cost[key], oninput: (e) => {
+      state.cost[key] = Math.max(0, parseFloat(e.target.value) || 0);
+      if (key === "setting_time_min") settingEdited = true;
+      renderCost();
+    } })));
 });
 $("incl-nf").addEventListener("change", (e) => { state.includeNF = e.target.checked; renderCost(); renderQuote(); });
 $("ct-quote").addEventListener("input", (e) => {
@@ -550,9 +559,12 @@ function renderCost() {
   const d = state.draft;
   $("add-line").disabled = !(d && d.description && state.est);
   if (!d || !state.est) { $("cost-out").replaceChildren(el("dt", { text: "Load a part to cost it." }), el("dd")); return; }
-  const c = HQ.computeCost(d, state.cost, quotedCt(), state.machine.machining_rate_rs_per_min, state.includeNF);
+  const sRate = state.machine.setting_rate_rs_per_min;
+  const c = HQ.computeCost(d, state.cost, quotedCt(), state.machine.machining_rate_rs_per_min, state.includeNF, sRate);
   const rows = [
-    ["RM weight", (c.rm_weight_kg * 1000).toFixed(1) + " g"], ["RM cost", rs(c.rm_cost)], ["Cutting", rs(c.cutting)],
+    ["RM weight", (c.rm_weight_kg * 1000).toFixed(1) + " g"], ["RM cost", rs(c.rm_cost)],
+    [`Setting (${state.cost.setting_time_min} min × ₹${sRate} ÷ ${state.cost.quantity} pcs)`, rs(c.setting)],
+    ["Cutting", rs(c.cutting)],
     ["Machining", rs(c.machining)], ["Plating", rs(c.plating)], ["Bought-out items", rs(c.bought_out)],
   ];
   $("cost-out").replaceChildren(
@@ -581,18 +593,20 @@ function renderQuote() {
   body.replaceChildren();
   let total = 0;
   state.quote.forEach((l, i) => {
-    const c = HQ.computeCost(l.part, l.cost, l.cycle_time_min, state.machine.machining_rate_rs_per_min, state.includeNF);
+    const c = HQ.computeCost(l.part, l.cost, l.cycle_time_min, state.machine.machining_rate_rs_per_min, state.includeNF,
+      state.machine.setting_rate_rs_per_min);
     total += c.total_value;
     body.append(el("tr", {},
       el("td", { class: "num", text: String(i + 1) }), el("td", { text: l.part.description }),
       el("td", { class: "num", text: String(l.cost.quantity) }), el("td", { class: "num", text: String(l.part.bar_size) }),
       el("td", { class: "num", text: String(l.part.overall_length) }), el("td", { class: "num", text: f2(l.cycle_time_min) }),
       el("td", {}, el("span", { class: l.cycle_time_source === "manual" ? "chip steel" : "chip", text: l.cycle_time_source })),
+      el("td", { class: "num", text: f2(c.setting) }),
       el("td", { class: "num", text: f2(c.net) }), el("td", { class: "num", text: f2(c.selling_price) }), el("td", { class: "num", text: f2(c.total_value) }),
       el("td", {}, el("button", { class: "icon", title: "Remove line", "aria-label": "Remove line", text: "×", onclick: () => { state.quote.splice(i, 1); renderQuote(); saveQuote(); } })),
     ));
   });
-  if (!state.quote.length) body.append(el("tr", {}, el("td", { colspan: 11, class: "empty", text: "No lines yet. Cost a part above and choose Add to quotation." })));
+  if (!state.quote.length) body.append(el("tr", {}, el("td", { colspan: 12, class: "empty", text: "No lines yet. Cost a part above and choose Add to quotation." })));
   $("quote-total").textContent = rs(total);
   $("xlsx").disabled = !state.quote.length || !downloads || typeof XLSX === "undefined";
   $("clear-quote").disabled = !state.quote.length;
@@ -609,7 +623,8 @@ function saveQuote() {
 $("xlsx").addEventListener("click", async () => {
   $("xlsx-msg").textContent = "";
   try {
-    const bytes = HQ.buildWorkbook(XLSX, state.quote, state.machine.machining_rate_rs_per_min);
+    const bytes = HQ.buildWorkbook(XLSX, state.quote, state.machine.machining_rate_rs_per_min,
+      state.machine.setting_rate_rs_per_min);
     const stamp = new Date().toISOString().slice(0, 10);
     await downloads.save({ filename: `Hydromatik quotation ${stamp}.xlsx`, data: new Uint8Array(bytes) });
     $("xlsx-msg").textContent = "Saved. The Straight sheet keeps the original formulas; the TL breakdown sheet lists every operation.";
@@ -910,8 +925,13 @@ $("reader-note").textContent = "Connecting to Claude…";
 
   db.doc("settings/machine").onSnapshot((snap) => {
     const p = snap.exists ? snap.data().profile : null;
-    state.machine = p && p.cutting_data && p.cutting_data.CS ? clone(p) : clone(HQ.DEFAULT_MACHINE);
-    renderMachine(); recalibrate(); renderQuote();
+    // Saved profiles from before a field existed fall back to the built-in value for it.
+    state.machine = p && p.cutting_data && p.cutting_data.CS ? { ...clone(HQ.DEFAULT_MACHINE), ...clone(p) } : clone(HQ.DEFAULT_MACHINE);
+    if (!settingEdited) {
+      state.cost.setting_time_min = state.machine.default_setting_time_min;
+      $("c-setting_time_min").value = state.cost.setting_time_min;
+    }
+    renderMachine(); recalibrate(); renderCost(); renderQuote();
   }, () => {});
   db.doc("settings/calibration").onSnapshot((snap) => {
     const v = snap.exists ? Number(snap.data().rounding_step_min) : 0.25;

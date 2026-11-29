@@ -71,6 +71,7 @@ with st.sidebar:
     st.header("Hydromatik estimator")
     st.caption(machine.name)
     st.metric("Machining rate", f"Rs {machine.machining_rate_rs_per_min:g} / min")
+    st.metric("Setting rate", f"Rs {machine.setting_rate_rs_per_min:g} / min")
     st.markdown(
         f"**Calibration** ({cal.mode}, {cal.n_parts} parts)  \n"
         f"cycle time = {cal.cut_factor:g} x machine time + {cal.overhead_min:g} min  \n"
@@ -180,18 +181,25 @@ with tab_quote:
         cn = ci2[2].number_input("CN", value=0.0, min_value=0.0, key=f"cn{k}")
         was = ci2[3].number_input("Was", value=0.0, min_value=0.0, key=f"was{k}")
         sr = ci2[4].number_input("SR Ring", value=0.0, min_value=0.0, key=f"sr{k}")
+        setting_time = ci2[5].number_input(
+            "Setting time (min)", value=float(machine.default_setting_time_min), min_value=0.0,
+            step=10.0, key=f"set{k}",
+            help=f"Machine setting for the batch, charged at Rs {machine.setting_rate_rs_per_min:g}/min "
+                 "and spread over the quantity. 0 leaves it out.")
         cost_in = CostInputs(quantity=qty, raw_material_rate=rm_rate, caps=caps, crimp_n=crimp,
                              nut_red_n=nut, ferrule_wn=ferrule, cn=cn, was=was, o_ring=o_ring,
-                             sr_ring=sr, margin=margin)
-        cost = compute_cost(part, cost_in, override, machine.machining_rate_rs_per_min, include_nf)
-        cm = st.columns(7)
+                             sr_ring=sr, margin=margin, setting_time_min=setting_time)
+        cost = compute_cost(part, cost_in, override, machine.machining_rate_rs_per_min, include_nf,
+                            machine.setting_rate_rs_per_min)
+        cm = st.columns(8)
         cm[0].metric("RM weight", f"{cost.rm_weight_kg * 1000:.0f} g")
         cm[1].metric("RM cost", f"Rs {cost.rm_cost:.2f}")
-        cm[2].metric("Cutting", f"Rs {cost.cutting:.2f}")
-        cm[3].metric("Machining", f"Rs {cost.machining:.2f}")
-        cm[4].metric("Plating", f"Rs {cost.plating:.2f}")
-        cm[5].metric("Net", f"Rs {cost.net:.2f}")
-        cm[6].metric("S.P. / pc", f"Rs {cost.selling_price:.2f}")
+        cm[2].metric("Setting / pc", f"Rs {cost.setting:.2f}")
+        cm[3].metric("Cutting", f"Rs {cost.cutting:.2f}")
+        cm[4].metric("Machining", f"Rs {cost.machining:.2f}")
+        cm[5].metric("Plating", f"Rs {cost.plating:.2f}")
+        cm[6].metric("Net", f"Rs {cost.net:.2f}")
+        cm[7].metric("S.P. / pc", f"Rs {cost.selling_price:.2f}")
 
         b = st.columns([1, 1, 2])
         if b[0].button("Add to quote", type="primary", disabled=not part.description):
@@ -215,10 +223,12 @@ with tab_quote:
         rows = []
         for i, (line, _) in enumerate(ss.quote, start=1):
             cb = compute_cost(line.part, line.cost, line.cycle_time_min,
-                              machine.machining_rate_rs_per_min, include_nf)
+                              machine.machining_rate_rs_per_min, include_nf,
+                              machine.setting_rate_rs_per_min)
             rows.append({"#": i, "Description": line.part.description, "Qty": line.cost.quantity,
                          "Y": line.part.bar_size, "L": line.part.overall_length,
                          "Cycle time": line.cycle_time_min, "TL source": line.cycle_time_source,
+                         "Setting / pc": round(cb.setting, 2),
                          "Net": round(cb.net, 2), "S.P.": round(cb.selling_price, 2),
                          "Value": round(cb.total_value, 2)})
         df = pd.DataFrame(rows)
@@ -226,7 +236,8 @@ with tab_quote:
         st.metric("Quotation total", f"Rs {df['Value'].sum():,.2f}")
         q = st.columns([1, 1, 3])
         xlsx = build_straight_workbook([l for l, _ in ss.quote], [e for _, e in ss.quote],
-                                       machine.machining_rate_rs_per_min)
+                                       machine.machining_rate_rs_per_min,
+                                       machine.setting_rate_rs_per_min)
         q[0].download_button("Download Excel", xlsx, "quotation_straight.xlsx",
                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if q[1].button("Clear quote"):
