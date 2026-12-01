@@ -4,42 +4,42 @@
     "drawing_no": "0021-12-06-L-B",
     "material": "CS",
     "shape": "S",
-    "bar_size": 22,
+    "bar_size": 22.0,
     "overall_length": 31.5,
     "features": [
       {
         "end": "A",
         "type": "drill",
-        "dia": 9,
+        "dia": 9.0,
         "length": 31.5,
-        "pitch": 0,
+        "pitch": 0.0,
         "qty": 1,
-        "note": "through hole"
+        "note": "dia 9 through (meets dia 12.15 tube bore)"
       },
       {
         "end": "A",
-        "type": "bore",
-        "dia": 11,
-        "length": 3,
-        "pitch": 0,
+        "type": "chamfer",
+        "dia": 11.0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
-        "note": "port bore"
+        "note": "120 deg countersink to dia 11 at bore mouth"
       },
       {
         "end": "A",
         "type": "turn",
-        "dia": 21,
-        "length": 1,
-        "pitch": 0,
+        "dia": 22.0,
+        "length": 2.5,
+        "pitch": 0.0,
         "qty": 1,
-        "note": "B-type sealing face"
+        "note": "sealing collar dia 22 -0.2, 2.5 wide"
       },
       {
         "end": "A",
         "type": "turn",
         "dia": 16.662,
-        "length": 12,
-        "pitch": 0,
+        "length": 12.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "G3/8 BSP thread OD"
       },
@@ -56,43 +56,43 @@
         "end": "A",
         "type": "groove",
         "dia": 14.7,
-        "length": 2.5,
-        "pitch": 0,
+        "length": 3.0,
+        "pitch": 0.0,
         "qty": 1,
-        "note": "B-type undercut R1.2"
+        "note": "B-type undercut 3 wide, R1.2, 8 deg face to dia 21 (Detail B)"
       },
       {
         "end": "A",
         "type": "chamfer",
         "dia": 16.662,
-        "length": 0,
-        "pitch": 0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "1.5x30 deg"
       },
       {
         "end": "A",
         "type": "hex_chamfer",
-        "dia": 22,
-        "length": 0,
-        "pitch": 0,
+        "dia": 22.0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": ""
       },
       {
         "end": "B",
         "type": "turn",
-        "dia": 18,
-        "length": 11,
-        "pitch": 0,
+        "dia": 18.0,
+        "length": 11.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "M18x1.5 thread OD"
       },
       {
         "end": "B",
         "type": "thread_ext",
-        "dia": 18,
-        "length": 8,
+        "dia": 18.0,
+        "length": 8.0,
         "pitch": 1.5,
         "qty": 1,
         "note": "M18x1.5"
@@ -101,8 +101,8 @@
         "end": "B",
         "type": "groove",
         "dia": 15.7,
-        "length": 3,
-        "pitch": 0,
+        "length": 3.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "thread undercut"
       },
@@ -110,8 +110,8 @@
         "end": "B",
         "type": "cone_24",
         "dia": 14.3,
-        "length": 0,
-        "pitch": 0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "24 deg cone ISO 8434-1"
       },
@@ -119,28 +119,37 @@
         "end": "B",
         "type": "bore",
         "dia": 12.2,
-        "length": 7,
-        "pitch": 0,
+        "length": 7.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "tube bore 12.15/12.26"
       },
       {
         "end": "B",
         "type": "chamfer",
-        "dia": 18,
-        "length": 0,
-        "pitch": 0,
+        "dia": 18.0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": "1.5x30 deg"
       },
       {
         "end": "B",
         "type": "hex_chamfer",
-        "dia": 22,
-        "length": 0,
-        "pitch": 0,
+        "dia": 22.0,
+        "length": 0.0,
+        "pitch": 0.0,
         "qty": 1,
         "note": ""
+      },
+      {
+        "end": "B",
+        "type": "chamfer",
+        "dia": 18.0,
+        "length": 0.0,
+        "pitch": 0.0,
+        "qty": 1,
+        "note": "45 deg chamfer at thread start, next to groove"
       }
     ],
     "warnings": []

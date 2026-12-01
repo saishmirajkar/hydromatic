@@ -51,7 +51,12 @@ blind drilled holes.
 tolerance band, length = depth.
 - cone_24: an internal 24-degree tube cone; dia = mouth diameter of the cone.
 - taper_ext: an external taper or male 24-degree cone; dia = larger diameter, length = axial length.
-- chamfer: one per chamfered edge on a turned diameter (e.g. 1.5 X 30 deg at the thread start).
+- chamfer: one per chamfered edge on a turned diameter (e.g. 1.5 X 30 deg at the thread start). \
+A diameter at the bore mouth drawn with a 120 or 90 degree included angle is a countersink: a \
+chamfer, not a bore.
+- Undercut widths: take them from the detail view (e.g. DETAIL B) when there is one. A width \
+dimension beside an undercut may belong to a turned collar instead (e.g. a sealing collar at the \
+hex); add that collar as a "turn".
 - hex_chamfer: one per end where the hex corners are chamfered (15 or 30 deg marks on the hex).
 - Use the dimension text provided with the drawing to get exact numbers. Do not invent \
 features that are not on the drawing. When something is unreadable or ambiguous, make the \
